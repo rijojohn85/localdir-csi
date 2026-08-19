@@ -25,6 +25,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("invalid endpoint %v", err)
 	}
+
+	nodeID := os.Getenv("NODE_NAME")
+	if nodeID == "" {
+		hostname, err := os.Hostname()
+		if err != nil {
+			log.Fatalf("NODE_NAME not set and failed to read hostname as fallback")
+		}
+		nodeID = hostname
+	}
 	// If a socket file from a previous run is still sitting there, remove
 	// it. Without this, trying to listen on the same path a second time
 	// fails with "address already in use" — a file on disk, not an
@@ -40,6 +49,7 @@ func main() {
 		driverName,
 		driverVersion,
 		&driver.LocalDirHealthChecker{Root: *dataDir},
+		nodeID,
 	)
 	server := grpc.NewServer()
 
@@ -48,6 +58,7 @@ func main() {
 	// GetPluginCapabilities / Probe call arrives on the socket, gRPC
 	// routes it to the matching method on d.
 	csi.RegisterIdentityServer(server, d)
+	csi.RegisterNodeServer(server, d)
 	// Reflection is a second, separate gRPC service, distinct from
 	// Identity, that answers one question: "what services and methods do
 	// you have, and what do their messages look like?" A real CSI sidecar

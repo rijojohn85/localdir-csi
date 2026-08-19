@@ -24,20 +24,23 @@ type Driver struct {
 	// mustEmbedUnimplementedIdentityServer() method that IdentityServer
 	// requires and that can only be satisfied by embedding.
 	csi.UnimplementedIdentityServer
+	csi.UnimplementedNodeServer
 
 	name    string
 	version string
 	health  HealthChecker
+	nodeID  string
 }
 
 // NewDriver builds a Driver. health can be nil — we guard against that in
 // Probe — which is useful for tests that don't care about health checks,
 // but main.go always passes a real implementation.
-func NewDriver(name, version string, health HealthChecker) *Driver {
+func NewDriver(name, version string, health HealthChecker, nodeID string) *Driver {
 	return &Driver{
 		name:    name,
 		version: version,
 		health:  health,
+		nodeID:  nodeID,
 	}
 }
 
@@ -46,4 +49,7 @@ func NewDriver(name, version string, health HealthChecker) *Driver {
 // IdentityServer interface, the build fails immediately with a clear
 // error — instead of failing later, mysteriously, when gRPC tries to
 // register your service.
-var _ csi.IdentityServer = (*Driver)(nil)
+var (
+	_ csi.IdentityServer = (*Driver)(nil)
+	_ csi.NodeServer     = (*Driver)(nil)
+)

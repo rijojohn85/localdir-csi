@@ -10,6 +10,7 @@ import (
 const (
 	name    = "localdir.csi.rijojohn.xyz"
 	version = "0.1.0"
+	nodeID  = "test-node"
 )
 
 var capabilities = []*csi.PluginCapability{
@@ -23,7 +24,7 @@ var capabilities = []*csi.PluginCapability{
 }
 
 func TestGetPluginInfo(t *testing.T) {
-	d := NewDriver(name, version, nil)
+	d := NewDriver(name, version, nil, nodeID)
 	resp, err := d.GetPluginInfo(t.Context(), &csi.GetPluginInfoRequest{})
 	if err != nil {
 		t.Fatalf("GetPluginInfo returned an error: %v", err)
@@ -37,7 +38,7 @@ func TestGetPluginInfo(t *testing.T) {
 }
 
 func TestGetPluginCapabilities(t *testing.T) {
-	d := NewDriver(name, version, nil)
+	d := NewDriver(name, version, nil, nodeID)
 
 	resp, err := d.GetPluginCapabilities(t.Context(), &csi.GetPluginCapabilitiesRequest{})
 	if err != nil {
@@ -82,7 +83,7 @@ func TestProbe(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(innerT *testing.T) {
-			d := NewDriver(name, version, &fakeHealthChecker{healthy: tt.healthy})
+			d := NewDriver(name, version, &fakeHealthChecker{healthy: tt.healthy}, nodeID)
 
 			resp, err := d.Probe(innerT.Context(), &csi.ProbeRequest{})
 			if err != nil {
