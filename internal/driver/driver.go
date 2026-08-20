@@ -15,6 +15,15 @@ type HealthChecker interface {
 	Healthy() bool
 }
 
+// Mounter describes the three mount operations Driver actually performs.
+// A real *mount-utils mounter satisfies this automatically; tests
+// hand it a fake which never touches a real filesystem
+type Mounter interface {
+	Mount(source, target, fsType string, options []string) error
+	Unmount(target string) error
+	IsMountPoint(target string) (bool, error)
+}
+
 // Driver holds everything our CSI driver needs to answer gRPC calls.
 type Driver struct {
 	// Embedding UnimplementedIdentityServer is what the csi package
@@ -30,17 +39,21 @@ type Driver struct {
 	version string
 	health  HealthChecker
 	nodeID  string
+	dataDir string
+	mount   Mounter
 }
 
 // NewDriver builds a Driver. health can be nil — we guard against that in
 // Probe — which is useful for tests that don't care about health checks,
 // but main.go always passes a real implementation.
-func NewDriver(name, version string, health HealthChecker, nodeID string) *Driver {
+func NewDriver(name, version string, health HealthChecker, nodeID string, dataDir string, mount Mounter) *Driver {
 	return &Driver{
 		name:    name,
 		version: version,
 		health:  health,
 		nodeID:  nodeID,
+		dataDir: dataDir,
+		mount:   mount,
 	}
 }
 

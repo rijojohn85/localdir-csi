@@ -10,6 +10,7 @@ import (
 	"github.com/rijojohn85/localdir-csi/internal/driver"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+	mount "k8s.io/mount-utils"
 )
 
 const (
@@ -50,6 +51,8 @@ func main() {
 		driverVersion,
 		&driver.LocalDirHealthChecker{Root: *dataDir},
 		nodeID,
+		*dataDir,
+		mount.New(""),
 	)
 	server := grpc.NewServer()
 
