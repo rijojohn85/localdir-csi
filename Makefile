@@ -30,3 +30,9 @@ logs:
 
 clean: kind-down
 	rm -f deploy/*.generated.yaml
+
+sanity-run:
+	mkdir -p ./csi ./data
+	go run ./cmd/localdir-csi \
+		-endpoint unix://$(CURDIR)/csi/csi.sock \
+		-data-dir $(CURDIR)/data

@@ -62,6 +62,7 @@ func main() {
 	// routes it to the matching method on d.
 	csi.RegisterIdentityServer(server, d)
 	csi.RegisterNodeServer(server, d)
+	csi.RegisterControllerServer(server, d)
 	// Reflection is a second, separate gRPC service, distinct from
 	// Identity, that answers one question: "what services and methods do
 	// you have, and what do their messages look like?" A real CSI sidecar

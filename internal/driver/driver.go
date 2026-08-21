@@ -34,6 +34,7 @@ type Driver struct {
 	// requires and that can only be satisfied by embedding.
 	csi.UnimplementedIdentityServer
 	csi.UnimplementedNodeServer
+	csi.UnimplementedControllerServer
 
 	name    string
 	version string
@@ -63,6 +64,7 @@ func NewDriver(name, version string, health HealthChecker, nodeID string, dataDi
 // error — instead of failing later, mysteriously, when gRPC tries to
 // register your service.
 var (
-	_ csi.IdentityServer = (*Driver)(nil)
-	_ csi.NodeServer     = (*Driver)(nil)
+	_ csi.IdentityServer   = (*Driver)(nil)
+	_ csi.NodeServer       = (*Driver)(nil)
+	_ csi.ControllerServer = (*Driver)(nil)
 )
