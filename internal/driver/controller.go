@@ -2,13 +2,17 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // capacityMetaPath returns where CreateVolume records the capacity a
@@ -154,4 +158,108 @@ func (d *Driver) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 			VolumeCapabilities: req.GetVolumeCapabilities(),
 		},
 	}, nil
+}
+
+func (d *Driver) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
+	if req.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "name is required")
+	}
+	if req.GetSourceVolumeId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "source volume id is required")
+	}
+	path := filepath.Join(d.dataDir, req.GetSourceVolumeId())
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil, status.Errorf(codes.NotFound, "source volume not found:%v", err)
+	} else if err != nil {
+		return nil, status.Errorf(codes.Internal, "error looking up source volume:%v", err)
+	}
+
+	if existing, err := readSnapshotMeta(d.dataDir, req.GetName()); err == nil {
+		if existing.SourceVolumeID != req.GetSourceVolumeId() {
+			return nil, status.Errorf(codes.AlreadyExists, "snapshot %q already exists for another volume %q", req.GetName(), existing.SourceVolumeID)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, status.Errorf(codes.Internal, "reading snapshot %q metadata: %v", req.GetName(), err)
+	}
+
+	destPath := snapshotDataPath(d.dataDir, req.GetName())
+	if err := os.CopyFS(destPath, os.DirFS(path)); err != nil {
+		return nil, status.Errorf(codes.Internal, "copying volume %q into snapshot %q: %v", req.GetSourceVolumeId(), destPath, err)
+	}
+	size, err := dirSize(destPath)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "measuring snapshot %q: %v", req.GetName(), err)
+	}
+	meta := snapshotMeta{
+		SourceVolumeID: req.GetSourceVolumeId(),
+		CreationTime:   time.Now().UTC(),
+		SizeBytes:      size,
+	}
+	if err := writeSnapshotMeta(d.dataDir, req.GetName(), meta); err != nil {
+		return nil, status.Errorf(codes.Internal, "recording snapshot %q metadata: %v", req.GetName(), err)
+	}
+	return &csi.CreateSnapshotResponse{
+		Snapshot: &csi.Snapshot{
+			SnapshotId:     req.GetName(),
+			SourceVolumeId: meta.SourceVolumeID,
+			SizeBytes:      meta.SizeBytes,
+			CreationTime:   timestamppb.New(meta.CreationTime),
+			ReadyToUse:     true,
+		},
+	}, nil
+}
+
+func snapshotDataPath(dataDir, snapshotID string) string {
+	return filepath.Join(dataDir, "snapshots", snapshotID)
+}
+
+func snapshotMetaPath(dataDir, snapshotID string) string {
+	return filepath.Join(dataDir, ".csi-meta", "snapshots", snapshotID+".json")
+}
+
+func dirSize(path string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(path, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	return total, err
+}
+
+type snapshotMeta struct {
+	SourceVolumeID string    `json:"source_volume_id"`
+	CreationTime   time.Time `json:"creation_time"`
+	SizeBytes      int64     `json:"size_bytes"`
+}
+
+func writeSnapshotMeta(dataDir, snapshotID string, meta snapshotMeta) error {
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	metaPath := snapshotMetaPath(dataDir, snapshotID)
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(metaPath, metaBytes, 0o640)
+}
+
+func readSnapshotMeta(dataDir, snapshotID string) (snapshotMeta, error) {
+	var meta snapshotMeta
+	data, err := os.ReadFile(snapshotMetaPath(dataDir, snapshotID))
+	if err != nil {
+		return meta, err
+	}
+	err = json.Unmarshal(data, &meta)
+	return meta, err
 }

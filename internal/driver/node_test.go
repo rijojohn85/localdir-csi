@@ -7,11 +7,10 @@ import (
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func TestNodeGetInfo(t *testing.T) {
-	d := NewDriver(name, version, nil, nodeID, "", nil)
+	d := newTestDriver(t, "", nil)
 	resp, err := d.NodeGetInfo(t.Context(), &csi.NodeGetInfoRequest{})
 	if err != nil {
 		t.Fatalf("NodeGetInfo returned an error:%v", err)
@@ -22,7 +21,7 @@ func TestNodeGetInfo(t *testing.T) {
 }
 
 func TestNodeGetCapabilities(t *testing.T) {
-	d := NewDriver(name, version, nil, nodeID, "", nil)
+	d := newTestDriver(t, "", nil)
 	resp, err := d.NodeGetCapabilities(t.Context(), &csi.NodeGetCapabilitiesRequest{})
 	if err != nil {
 		t.Fatalf("NodeGetCapabilities returned an error :%v", err)
@@ -63,22 +62,8 @@ func (f *fakeMounter) IsMountPoint(target string) (bool, error) {
 	return f.mounted, nil
 }
 
-func mountCapability() *csi.VolumeCapability {
-	return &csi.VolumeCapability{
-		AccessType: &csi.VolumeCapability_Mount{
-			Mount: &csi.VolumeCapability_MountVolume{},
-		},
-		AccessMode: &csi.VolumeCapability_AccessMode{
-			Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER,
-		},
-	}
-}
-
 func TestNodePublishVolume_Validation(t *testing.T) {
-	tests := []struct {
-		name string
-		req  *csi.NodePublishVolumeRequest
-	}{
+	cases := []validationCase[*csi.NodePublishVolumeRequest]{
 		{
 			name: "missing volume ID",
 			req: &csi.NodePublishVolumeRequest{
@@ -101,54 +86,33 @@ func TestNodePublishVolume_Validation(t *testing.T) {
 			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := NewDriver(
-				name,
-				version,
-				nil,
-				nodeID,
-				"",
-				&fakeMounter{},
-			)
-			_, err := d.NodePublishVolume(t.Context(), tt.req)
-			if status.Code(err) != codes.InvalidArgument {
-				t.Fatalf("NodePublishVolume(%+v) code=%v, want %v", tt.req, status.Code(err), codes.InvalidArgument)
-			}
-		})
-	}
+	runValidation(t, cases,
+		func(t *testing.T) *Driver { return newTestDriver(t, "", &fakeMounter{}) },
+		func(t *testing.T, d *Driver, req *csi.NodePublishVolumeRequest) error {
+			_, err := d.NodePublishVolume(t.Context(), req)
+			return err
+		},
+	)
 }
 
 func TestNodePublishVolume_VolumeNotFound(t *testing.T) {
-	dDir := t.TempDir()
-	d := NewDriver(
-		name,
-		version,
-		nil,
-		nodeID,
-		dDir,
-		&fakeMounter{},
-	)
+	d := newTestDriver(t, t.TempDir(), &fakeMounter{})
 	req := &csi.NodePublishVolumeRequest{
 		VolumeId:         "does-not-exist",
 		TargetPath:       filepath.Join(t.TempDir(), "target"),
 		VolumeCapability: mountCapability(),
 	}
 	_, err := d.NodePublishVolume(t.Context(), req)
-	if status.Code(err) != codes.NotFound {
-		t.Fatalf("NodePublishVolume(%+v) code =%v, want NotFound", req, status.Code(err))
-	}
+	requireStatusCode(t, err, codes.NotFound, req)
 }
 
 func TestNodePublishVolume_MountsTheVolume(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dataDir, "vol-1"), 0o750); err != nil {
-		t.Fatalf("setting up fake volume dir:%v", err)
-	}
+	makeVolumeDir(t, dataDir, "vol-1")
 	defer os.RemoveAll(dataDir)
 	targetPath := filepath.Join(t.TempDir(), "target")
 	mounter := &fakeMounter{}
-	d := NewDriver(name, version, nil, nodeID, dataDir, mounter)
+	d := newTestDriver(t, dataDir, mounter)
 	req := &csi.NodePublishVolumeRequest{
 		VolumeId:         "vol-1",
 		TargetPath:       targetPath,
@@ -178,13 +142,11 @@ func TestNodePublishVolume_MountsTheVolume(t *testing.T) {
 
 func TestNodePublishVolume_ReadOnly(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dataDir, "vol-1"), 0o750); err != nil {
-		t.Fatalf("setting up fake vol dir:%v", err)
-	}
+	makeVolumeDir(t, dataDir, "vol-1")
 	targetPath := filepath.Join(t.TempDir(), "target")
 
 	mounter := &fakeMounter{}
-	d := NewDriver(name, version, nil, nodeID, dataDir, mounter)
+	d := newTestDriver(t, dataDir, mounter)
 
 	req := &csi.NodePublishVolumeRequest{
 		VolumeId:         "vol-1",
@@ -204,13 +166,11 @@ func TestNodePublishVolume_ReadOnly(t *testing.T) {
 
 func TestNodePublishVolume_AlreadyMounted(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dataDir, "vol-1"), 0o750); err != nil {
-		t.Fatalf("setting up fake vol dir:%v", err)
-	}
+	makeVolumeDir(t, dataDir, "vol-1")
 	targetPath := t.TempDir()
 
 	mounter := &fakeMounter{mounted: true}
-	d := NewDriver(name, version, nil, nodeID, dataDir, mounter)
+	d := newTestDriver(t, dataDir, mounter)
 
 	req := &csi.NodePublishVolumeRequest{
 		VolumeId:         "vol-1",
@@ -226,26 +186,17 @@ func TestNodePublishVolume_AlreadyMounted(t *testing.T) {
 }
 
 func TestNodedUnpublishVolume_Validation(t *testing.T) {
-	tests := []struct {
-		name string
-		req  *csi.NodeUnpublishVolumeRequest
-	}{
-		{
-			name: "missing volume ID", req: &csi.NodeUnpublishVolumeRequest{TargetPath: "/target"},
-		},
-		{
-			name: "missing target Path", req: &csi.NodeUnpublishVolumeRequest{VolumeId: "vol-1"},
-		},
+	cases := []validationCase[*csi.NodeUnpublishVolumeRequest]{
+		{name: "missing volume ID", req: &csi.NodeUnpublishVolumeRequest{TargetPath: "/target"}},
+		{name: "missing target Path", req: &csi.NodeUnpublishVolumeRequest{VolumeId: "vol-1"}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := NewDriver(name, version, nil, nodeID, "", &fakeMounter{})
-			_, err := d.NodeUnpublishVolume(t.Context(), tt.req)
-			if status.Code(err) != codes.InvalidArgument {
-				t.Fatalf("NodeUnpublishVolume(%+v) code =%v, want InvalidArgument", tt.req, status.Code(err))
-			}
-		})
-	}
+	runValidation(t, cases,
+		func(t *testing.T) *Driver { return newTestDriver(t, "", &fakeMounter{}) },
+		func(t *testing.T, d *Driver, req *csi.NodeUnpublishVolumeRequest) error {
+			_, err := d.NodeUnpublishVolume(t.Context(), req)
+			return err
+		},
+	)
 }
 
 func TestNodeUnpublishVolume_UnmountsAndRemoves(t *testing.T) {
@@ -254,7 +205,7 @@ func TestNodeUnpublishVolume_UnmountsAndRemoves(t *testing.T) {
 		t.Fatalf("setting up fake target path:%v", err)
 	}
 	mounter := &fakeMounter{mounted: true}
-	d := NewDriver(name, version, nil, nodeID, "", mounter)
+	d := newTestDriver(t, "", mounter)
 	req := &csi.NodeUnpublishVolumeRequest{
 		VolumeId:   "vol-1",
 		TargetPath: targetPath,
@@ -273,7 +224,7 @@ func TestNodeUnpublishVolume_UnmountsAndRemoves(t *testing.T) {
 func TestNodeUnpublishVolume_NotMounted(t *testing.T) {
 	mounter := &fakeMounter{isMountPointErr: os.ErrNotExist}
 
-	d := NewDriver(name, version, nil, nodeID, "", mounter)
+	d := newTestDriver(t, "", mounter)
 	req := &csi.NodeUnpublishVolumeRequest{
 		VolumeId:   "vol-1",
 		TargetPath: filepath.Join(t.TempDir(), "already-gone"),

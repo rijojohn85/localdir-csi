@@ -25,7 +25,7 @@ var capabilities = []*csi.PluginCapability{
 }
 
 func TestGetPluginInfo(t *testing.T) {
-	d := NewDriver(name, version, nil, nodeID, dataDir, nil)
+	d := newTestDriver(t, dataDir, nil)
 	resp, err := d.GetPluginInfo(t.Context(), &csi.GetPluginInfoRequest{})
 	if err != nil {
 		t.Fatalf("GetPluginInfo returned an error: %v", err)
@@ -39,7 +39,7 @@ func TestGetPluginInfo(t *testing.T) {
 }
 
 func TestGetPluginCapabilities(t *testing.T) {
-	d := NewDriver(name, version, nil, nodeID, dataDir, nil)
+	d := newTestDriver(t, dataDir, nil)
 
 	resp, err := d.GetPluginCapabilities(t.Context(), &csi.GetPluginCapabilitiesRequest{})
 	if err != nil {
