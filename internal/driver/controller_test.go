@@ -25,7 +25,7 @@ func TestControllerGetCapabilitie(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ControllerGetCapabilities returned an error:%v", err)
 	}
-	if len(res.Capabilities) != 1 {
+	if len(res.Capabilities) != 2 {
 		t.Fatalf("got %d, want 1", len(res.Capabilities))
 	}
 	rpc := res.Capabilities[0].GetRpc()
@@ -422,6 +422,9 @@ func TestCreateSnapshot_CreatesTheSnapshot(t *testing.T) {
 func TestCreateSnapshot_Idempotent(t *testing.T) {
 	dataDir := t.TempDir()
 	makeVolumeDir(t, dataDir, vol)
+	if err := os.WriteFile(filepath.Join(dataDir, vol, "hello.txt"), []byte("hello"), 0o640); err != nil {
+		t.Fatalf("writing fake volume data: %v", err)
+	}
 	d := newTestDriver(t, dataDir, nil)
 	req := &csi.CreateSnapshotRequest{
 		SourceVolumeId: vol,
@@ -457,4 +460,62 @@ func TestCreateSnapshot_RejectsSourceVolumeMismatch(t *testing.T) {
 	}
 	_, err = d.CreateSnapshot(t.Context(), second)
 	requireStatusCode(t, err, codes.AlreadyExists, second)
+}
+
+func TestDeleteSnapshot_Validation(t *testing.T) {
+	d := newTestDriverInTempDir(t)
+	_, err := d.DeleteSnapshot(t.Context(), &csi.DeleteSnapshotRequest{})
+	requireStatusCode(t, err, codes.InvalidArgument, &csi.DeleteSnapshotRequest{})
+}
+
+func TestDeleteSnapshot_RemovesTheSnapshot(t *testing.T) {
+	dataDir := t.TempDir()
+	makeVolumeDir(t, dataDir, vol)
+	d := newTestDriver(t, dataDir, nil)
+	createReq := &csi.CreateSnapshotRequest{
+		SourceVolumeId: vol,
+		Name:           snapshot,
+	}
+	_, err := d.CreateSnapshot(t.Context(), createReq)
+	require.NoError(t, err)
+
+	deleteReq := &csi.DeleteSnapshotRequest{SnapshotId: snapshot}
+	_, err = d.DeleteSnapshot(t.Context(), deleteReq)
+	require.NoError(t, err)
+
+	if _, err := os.Stat(filepath.Join(dataDir, "snapshots", snapshot)); !os.IsNotExist(err) {
+		t.Errorf("snapshot dir still exists after deletesnapshot")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, ".csi-meta", "snapshots", snapshot+".json")); !os.IsNotExist(err) {
+		t.Errorf("snapshot metadata still exists after deletesnapshot")
+	}
+}
+
+func TestDeleteSnapshot_Idempotent(t *testing.T) {
+	d := newTestDriverInTempDir(t)
+
+	req := &csi.DeleteSnapshotRequest{SnapshotId: "does-not-exist"}
+
+	if _, err := d.DeleteSnapshot(t.Context(), req); err != nil {
+		t.Fatalf("DeleteSnapshot() for an already-gone snapshot returned an error: %v", err)
+	}
+}
+
+func TestControllerGetCapabilities_AdvertisesCreateDeleteSnapshot(t *testing.T) {
+	d := newTestDriver(t, dataDir, nil)
+
+	resp, err := d.ControllerGetCapabilities(t.Context(), &csi.ControllerGetCapabilitiesRequest{})
+	if err != nil {
+		t.Fatalf("ControllerGetCapabilities returned an error: %v", err)
+	}
+
+	var found bool
+	for _, c := range resp.Capabilities {
+		if rpc := c.GetRpc(); rpc != nil && rpc.Type == csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("CREATE_DELETE_SNAPSHOT not found among advertised capabilities")
+	}
 }

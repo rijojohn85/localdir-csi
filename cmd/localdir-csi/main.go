@@ -54,7 +54,7 @@ func main() {
 		*dataDir,
 		mount.New(""),
 	)
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.UnaryInterceptor(driver.LoggingInterceptor))
 
 	// This line connects our Driver struct to gRPC's Identity service
 	// machinery. From this point on, whenever a GetPluginInfo /

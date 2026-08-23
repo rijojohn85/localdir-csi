@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 )
 
@@ -235,4 +236,32 @@ func TestNodeUnpublishVolume_NotMounted(t *testing.T) {
 	if len(mounter.unmountCalls) != 0 {
 		t.Errorf("got %d Umount calls, want 0 - nothing was unmounted", len(mounter.unmountCalls))
 	}
+}
+
+func TestNodePublishVolume_RejectsAccessModeMismatch(t *testing.T) {
+	dataDir := t.TempDir()
+	makeVolumeDir(t, dataDir, vol)
+	targetPath := filepath.Join(t.TempDir(), "target")
+
+	first := newTestDriver(t, dataDir, &fakeMounter{})
+	firstReq := &csi.NodePublishVolumeRequest{
+		VolumeId:         vol,
+		TargetPath:       targetPath,
+		VolumeCapability: mountCapability(),
+		Readonly:         false,
+	}
+	_, err := first.NodePublishVolume(t.Context(), firstReq)
+	require.NoError(t, err)
+	// A second driver instance, same dataDir, mounter pre-set to report
+	// the target as already mounted — the same signal a CO's retry would
+	// see from a real kubelet, this time asking for it read-only.
+	second := newTestDriver(t, dataDir, &fakeMounter{mounted: true})
+	secondReq := &csi.NodePublishVolumeRequest{
+		VolumeId:         "vol-1",
+		TargetPath:       targetPath,
+		VolumeCapability: mountCapability(),
+		Readonly:         true,
+	}
+	_, err = second.NodePublishVolume(t.Context(), secondReq)
+	requireStatusCode(t, err, codes.AlreadyExists, secondReq)
 }

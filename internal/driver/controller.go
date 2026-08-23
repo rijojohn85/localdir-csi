@@ -35,6 +35,13 @@ func (d *Driver) ControllerGetCapabilities(ctx context.Context, req *csi.Control
 					},
 				},
 			},
+			{
+				Type: &csi.ControllerServiceCapability_Rpc{
+					Rpc: &csi.ControllerServiceCapability_RPC{
+						Type: csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
+					},
+				},
+			},
 		},
 	}, nil
 }
@@ -178,6 +185,19 @@ func (d *Driver) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequ
 		if existing.SourceVolumeID != req.GetSourceVolumeId() {
 			return nil, status.Errorf(codes.AlreadyExists, "snapshot %q already exists for another volume %q", req.GetName(), existing.SourceVolumeID)
 		}
+		// Same name, same source volume: a genuine retry. Return the
+		// snapshot already on disk instead of falling through to
+		// os.CopyFS below — it refuses to overwrite files that already
+		// exist, so re-copying here would fail on every idempotent retry.
+		return &csi.CreateSnapshotResponse{
+			Snapshot: &csi.Snapshot{
+				SnapshotId:     req.GetName(),
+				SourceVolumeId: existing.SourceVolumeID,
+				SizeBytes:      existing.SizeBytes,
+				CreationTime:   timestamppb.New(existing.CreationTime),
+				ReadyToUse:     true,
+			},
+		}, nil
 	} else if !os.IsNotExist(err) {
 		return nil, status.Errorf(codes.Internal, "reading snapshot %q metadata: %v", req.GetName(), err)
 	}
@@ -262,4 +282,17 @@ func readSnapshotMeta(dataDir, snapshotID string) (snapshotMeta, error) {
 	}
 	err = json.Unmarshal(data, &meta)
 	return meta, err
+}
+
+func (d *Driver) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
+	if req.GetSnapshotId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "snapshot ID is required")
+	}
+	if err := os.RemoveAll(snapshotDataPath(d.dataDir, req.GetSnapshotId())); err != nil {
+		return nil, status.Errorf(codes.Internal, "deleting snapshot %q: %v", req.GetSnapshotId(), err)
+	}
+	if err := os.RemoveAll(snapshotMetaPath(d.dataDir, req.GetSnapshotId())); err != nil && !os.IsNotExist(err) {
+		return nil, status.Errorf(codes.Internal, "deleting snapshot %q metadata: %v", req.GetSnapshotId(), err)
+	}
+	return &csi.DeleteSnapshotResponse{}, nil
 }

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -20,6 +21,44 @@ func (d *Driver) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabi
 	return &csi.NodeGetCapabilitiesResponse{
 		Capabilities: []*csi.NodeServiceCapability{},
 	}, nil
+}
+
+// nodePublishMetaPath is where NodePublishVolume records which target path
+// and access mode a volume was last published with on this node, so a
+// later NodePublishVolume call for the same volume can tell a genuine
+// idempotent retry (same target path, same readonly flag) apart from a
+// real conflict (a different one) — the same reasoning CreateVolume and
+// CreateSnapshot's own metadata files already apply to volumes and
+// snapshots.
+func nodePublishMetaPath(dataDir, volumeID string) string {
+	return filepath.Join(dataDir, ".csi-meta", "publish", volumeID+".json")
+}
+
+type nodePublishMeta struct {
+	TargetPath string `json:"target_path"`
+	Readonly   bool   `json:"readonly"`
+}
+
+func writeNodePublishMeta(dataDir, volumeID string, meta nodePublishMeta) error {
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	metaPath := nodePublishMetaPath(dataDir, volumeID)
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(metaPath, metaBytes, 0o640)
+}
+
+func readNodePublishMeta(dataDir, volumeID string) (nodePublishMeta, error) {
+	var meta nodePublishMeta
+	data, err := os.ReadFile(nodePublishMetaPath(dataDir, volumeID))
+	if err != nil {
+		return meta, err
+	}
+	err = json.Unmarshal(data, &meta)
+	return meta, err
 }
 
 func (d *Driver) NodePublishVolume(
@@ -50,6 +89,18 @@ func (d *Driver) NodePublishVolume(
 		return nil, status.Errorf(codes.Internal, "checking target path:%v", err)
 	}
 	if mounted {
+		// NodePublishVolume must be idempotent: a CO that isn't sure a
+		// previous call succeeded is expected to retry it, and retrying
+		// must not fail or remount. But "already mounted" only means
+		// "safe to report success" if it was mounted with these same
+		// parameters — otherwise this is a real conflict, not a retry.
+		if existing, err := readNodePublishMeta(d.dataDir, req.GetVolumeId()); err == nil {
+			if existing.TargetPath != req.GetTargetPath() || existing.Readonly != req.GetReadonly() {
+				return nil, status.Errorf(codes.AlreadyExists, "volume %q is already published with different parameters", req.GetVolumeId())
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, status.Errorf(codes.Internal, "reading volume %q publish metadata: %v", req.GetVolumeId(), err)
+		}
 		return &csi.NodePublishVolumeResponse{}, nil
 	}
 	options := []string{"bind"}
@@ -58,6 +109,12 @@ func (d *Driver) NodePublishVolume(
 	}
 	if err := d.mount.Mount(source, req.GetTargetPath(), "", options); err != nil {
 		return nil, status.Errorf(codes.Internal, "mounting volume %q: %v", req.GetVolumeId(), err)
+	}
+	if err := writeNodePublishMeta(d.dataDir, req.GetVolumeId(), nodePublishMeta{
+		TargetPath: req.GetTargetPath(),
+		Readonly:   req.GetReadonly(),
+	}); err != nil {
+		return nil, status.Errorf(codes.Internal, "recording volume %q publish metadata: %v", req.GetVolumeId(), err)
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
 }
@@ -83,6 +140,9 @@ func (d *Driver) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 	}
 	if err := os.RemoveAll(req.GetTargetPath()); err != nil {
 		return nil, status.Errorf(codes.Internal, "removing target path: %v", err)
+	}
+	if err := os.Remove(nodePublishMetaPath(d.dataDir, req.GetVolumeId())); err != nil && !os.IsNotExist(err) {
+		return nil, status.Errorf(codes.Internal, "deleting volume %q publish metadata: %v", req.GetVolumeId(), err)
 	}
 	return &csi.NodeUnpublishVolumeResponse{}, nil
 }

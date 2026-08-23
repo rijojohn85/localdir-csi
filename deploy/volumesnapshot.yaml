@@ -1,0 +1,6 @@
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: localdir-csi-snapshot
+driver: localdir.csi.rijojohn.xyz
+deletionPolicy: Delete
