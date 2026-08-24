@@ -36,3 +36,6 @@ sanity-run:
 	go run ./cmd/localdir-csi \
 		-endpoint unix://$(CURDIR)/csi/csi.sock \
 		-data-dir $(CURDIR)/data
+
+integration-test:
+	go test -tags=integration ./test/integration/... -v -timeout 5m

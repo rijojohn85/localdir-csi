@@ -4,12 +4,15 @@ import (
 	"flag"
 	"log"
 	"net"
+	"net/http"
 	"os"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rijojohn85/localdir-csi/internal/driver"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+	"k8s.io/klog/v2"
 	mount "k8s.io/mount-utils"
 )
 
@@ -54,7 +57,13 @@ func main() {
 		*dataDir,
 		mount.New(""),
 	)
-	server := grpc.NewServer(grpc.UnaryInterceptor(driver.LoggingInterceptor))
+	go func() {
+		http.Handle("/metrics", promhttp.Handler())
+		if err := http.ListenAndServe(":9090", nil); err != nil {
+			klog.ErrorS(err, "metrics server failed")
+		}
+	}()
+	server := grpc.NewServer(grpc.ChainUnaryInterceptor(driver.LoggingInterceptor, driver.MetricsInterceptor))
 
 	// This line connects our Driver struct to gRPC's Identity service
 	// machinery. From this point on, whenever a GetPluginInfo /

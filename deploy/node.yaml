@@ -18,6 +18,9 @@ spec:
         - name: localdir-csi
           image: localdir-csi:dev
           imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9090
+              name: metrics
           securityContext:
             privileged: true
           env:
